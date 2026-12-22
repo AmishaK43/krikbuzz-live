@@ -1,0 +1,79 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  name         String
+  passwordHash String
+  role         String   @default("fan")
+  createdAt    DateTime @default(now())
+
+  predictions Prediction[]
+  chats       Chat[]
+}
+
+model Match {
+  id    String @id
+  seq   Int    @default(0)
+  state Json
+
+  balls       Ball[]
+  predictions Prediction[]
+  chats       Chat[]
+}
+
+model Ball {
+  matchId    String
+  seq        Int
+  cycle      Int
+  innings    Int
+  over       Int
+  payload    Json
+  commentary String
+  createdAt  DateTime @default(now())
+
+  match Match @relation(fields: [matchId], references: [id])
+
+  @@id([matchId, seq])
+  @@index([matchId, cycle, innings, over])
+}
+
+model Prediction {
+  id        String   @id @default(uuid())
+  matchId   String
+  userId    String
+  cycle     Int
+  innings   Int
+  over      Int
+  bucket    String
+  points    Int?
+  actual    String?
+  createdAt DateTime @default(now())
+
+  match Match @relation(fields: [matchId], references: [id])
+  user  User  @relation(fields: [userId], references: [id])
+
+  @@unique([matchId, userId, cycle, innings, over])
+  @@index([matchId, cycle, innings, over])
+}
+
+model Chat {
+  id        String   @id @default(uuid())
+  matchId   String
+  userId    String
+  text      String
+  createdAt DateTime @default(now())
+
+  match Match @relation(fields: [matchId], references: [id])
+  user  User  @relation(fields: [userId], references: [id])
+
+  @@index([matchId, createdAt])
+  @@index([userId, createdAt])
+}
