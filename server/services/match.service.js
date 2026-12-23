@@ -1,11 +1,16 @@
 import { EventEmitter } from 'node:events';
 import prisma from '../config/db.js';
-
+import { queueCommentary } from '../ai/commentary.js';
 import {
   initialState,
   applyBall,
-  getScoreboard
+  getScoreboard,
+  getPredictionTarget
 } from '../engine/cricket.js';
+import {
+  settlePredictions,
+  getLeaderboard
+} from './prediction.service.js';
 
 import { TEAMS, MAX_OVERS } from '../engine/teams.js';
 
@@ -38,7 +43,8 @@ export function formatMatch(match) {
       short,
       color
     })),
-    scoreboard: getScoreboard(match.state)
+    scoreboard: getScoreboard(match.state),
+    predictionTarget: getPredictionTarget(match.state)
   };
 }
 
@@ -46,6 +52,7 @@ export function formatBall(ball) {
   return {
     ...ball.payload,
     commentary: ball.commentary,
+    commentarySource: ball.commentarySource,
     timestamp: ball.createdAt.toISOString()
   };
 }
@@ -90,11 +97,13 @@ async function persistBall(matchId, outcome) {
 
     const nextSeq = match.seq + 1;
 
-    const { state, event } = applyBall(
+    const { state, event, completedOver } = applyBall(
       match.state,
       nextSeq,
       outcome
     );
+
+    event.predictionTarget = getPredictionTarget(state);
 
     const commentary = createCommentary(event);
 
@@ -117,7 +126,12 @@ async function persistBall(matchId, outcome) {
         state
       }
     });
-
+    await settlePredictions(
+      tx,
+      matchId,
+      completedOver,
+      event.inningsEnded
+    );
     return storedBall;
   });
 
@@ -125,7 +139,21 @@ async function persistBall(matchId, outcome) {
 
   // Broadcast only after database commit.
   matchEvents.emit('ball', event);
-
+  queueCommentary(event, update => {
+    matchEvents.emit('commentary', update);
+  });
+  if (event.completedOver) {
+    getLeaderboard(matchId)
+      .then(leaderboard => {
+        matchEvents.emit('leaderboard', {
+          type: 'leaderboard',
+          matchId,
+          seq: event.seq,
+          leaderboard
+        });
+      })
+      .catch(console.error);
+  }
   return event;
 }
 

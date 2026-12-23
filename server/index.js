@@ -11,15 +11,22 @@ import {
   startSimulator,
   stopSimulator
 } from './services/simulator.service.js';
-
+import {
+  initializeWebSocket
+} from './websocket/hub.js';
+import {
+  connectRedis,
+  disconnectRedis
+} from './config/redis.js';
 const PORT = Number(process.env.PORT || 4000);
 
 const server = createServer(app);
+const stopWebSocket = initializeWebSocket(server);
 
 async function startServer() {
   try {
     await prisma.$connect();
-
+    await connectRedis();
     console.log(
       'PostgreSQL connected successfully'
     );
@@ -47,9 +54,10 @@ async function startServer() {
 
 async function shutdown() {
   await stopSimulator();
-
+  stopWebSocket();
   server.close(async () => {
     await prisma.$disconnect();
+    await disconnectRedis();
     process.exit(0);
   });
 }

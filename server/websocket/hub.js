@@ -1,0 +1,248 @@
+import { WebSocketServer, WebSocket } from 'ws';
+import prisma from '../config/db.js';
+
+import {
+  matchEvents,
+  formatBall
+} from '../services/match.service.js';
+
+const clients = new Set();
+
+function send(client, event) {
+  if (client.ws.readyState !== WebSocket.OPEN) {
+    return false;
+  }
+
+  // Disconnect slow clients before memory builds up.
+  if (client.ws.bufferedAmount > 1000000) {
+    client.ws.close(1013, 'Reconnect for replay');
+    return false;
+  }
+
+  client.ws.send(JSON.stringify(event));
+
+  return true;
+}
+
+function deliver(client, event) {
+  if (event.type === 'ball') {
+
+    // Prevent duplicates.
+    if (event.seq <= client.lastSeq) return;
+
+    // Never silently skip a delivery.
+    if (event.seq !== client.lastSeq + 1) {
+      client.ws.close(1013, 'Sequence gap. Reconnect');
+      return;
+    }
+
+    if (send(client, event)) {
+      client.lastSeq = event.seq;
+    }
+
+    return;
+  }
+
+  send(client, event);
+}
+
+export function broadcastMatch(matchId, event) {
+  for (const client of clients) {
+    if (client.matchId !== matchId) continue;
+
+    if (client.replaying) {
+      client.pending.push(event);
+
+      if (client.pending.length > 2000) {
+        client.ws.close(1013, 'Replay backlog');
+      }
+    } else {
+      deliver(client, event);
+    }
+  }
+}
+
+export function initializeWebSocket(server) {
+  const wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: 4096
+  });
+
+  server.on('upgrade', (req, socket, head) => {
+    try {
+      const url = new URL(
+        req.url,
+        'http://localhost'
+      );
+
+      const matchId = url.searchParams.get('matchId');
+      const rawSince = url.searchParams.get('since') ?? '0';
+
+      if (
+        url.pathname !== '/ws' ||
+        matchId !== 'demo' ||
+        !/^[0-9]+$/.test(rawSince)
+      ) {
+        socket.destroy();
+        return;
+      }
+
+      const since = Number(rawSince);
+
+      if (
+        !Number.isSafeInteger(since) ||
+        since > 2147483647
+      ) {
+        socket.destroy();
+        return;
+      }
+
+      wss.handleUpgrade(req, socket, head, ws => {
+        wss.emit('connection', ws, matchId, since);
+      });
+
+    } catch {
+      socket.destroy();
+    }
+  });
+
+  wss.on('connection', async (ws, matchId, since) => {
+    const client = {
+      ws,
+      matchId,
+      lastSeq: since,
+      replaying: true,
+      pending: [],
+      alive: true
+    };
+
+    // Register BEFORE fetching history.
+    clients.add(client);
+
+    ws.on('pong', () => {
+      client.alive = true;
+    });
+
+    ws.on('close', () => {
+      clients.delete(client);
+    });
+
+    ws.on('error', () => {
+      clients.delete(client);
+      ws.terminate();
+    });
+
+    try {
+      const match = await prisma.match.findUnique({
+        where: { id: matchId }
+      });
+
+      if (!match || since > match.seq) {
+        ws.close(1008, 'Invalid match or sequence');
+        return;
+      }
+
+      const highWaterMark = match.seq;
+
+      // Replay old deliveries in batches.
+      while (
+        client.lastSeq < highWaterMark &&
+        ws.readyState === WebSocket.OPEN
+      ) {
+        const missedBalls = await prisma.ball.findMany({
+          where: {
+            matchId,
+            seq: {
+              gt: client.lastSeq,
+              lte: highWaterMark
+            }
+          },
+          orderBy: { seq: 'asc' },
+          take: 250
+        });
+
+        if (!missedBalls.length) {
+          ws.close(1011, 'Stored sequence gap');
+          return;
+        }
+
+        for (const ball of missedBalls) {
+          deliver(client, formatBall(ball));
+        }
+      }
+
+      // Flush events that arrived during replay.
+      for (const event of client.pending) {
+        deliver(client, event);
+      }
+
+      client.pending = [];
+      client.replaying = false;
+
+      send(client, {
+        type: 'ready',
+        seq: client.lastSeq
+      });
+
+      console.log(
+        `Fan connected. Total: ${clients.size}`
+      );
+
+    } catch (error) {
+      console.error('Replay failed:', error);
+      ws.close(1011, 'Replay failed');
+    }
+  });
+
+  const ballListener = event => {
+    broadcastMatch(event.matchId, event);
+  };
+
+  matchEvents.on('ball', ballListener);
+  const leaderboardListener = event => {
+  broadcastMatch(event.matchId, event);
+  };
+
+  matchEvents.on('leaderboard', leaderboardListener);
+  // Remove disconnected or unresponsive clients.
+  const chatListener = event => {
+    broadcastMatch(event.matchId, event);
+  };
+  const commentaryListener = event => {
+    broadcastMatch(event.matchId, event);
+ };
+
+  matchEvents.on('commentary', commentaryListener);
+  matchEvents.on('chat', chatListener);
+  const heartbeat = setInterval(() => {
+    for (const client of clients) {
+      if (!client.alive) {
+        client.ws.terminate();
+        clients.delete(client);
+        continue;
+      }
+
+      if (client.ws.readyState === WebSocket.OPEN) {
+        client.alive = false;
+        client.ws.ping();
+      }
+    }
+  }, 15000);
+
+  console.log('WebSocket hub initialized');
+
+  return function stopWebSocket() {
+    clearInterval(heartbeat);
+
+    matchEvents.off('ball', ballListener);
+    matchEvents.off('leaderboard', leaderboardListener);
+    matchEvents.off('chat', chatListener);
+    matchEvents.off('commentary', commentaryListener);
+    for (const client of clients) {
+      client.ws.terminate();
+    }
+
+    clients.clear();
+    wss.close();
+  };
+}

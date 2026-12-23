@@ -37,6 +37,7 @@ model Ball {
   over       Int
   payload    Json
   commentary String
+  commentarySource String @default("fallback")
   createdAt  DateTime @default(now())
 
   match Match @relation(fields: [matchId], references: [id])

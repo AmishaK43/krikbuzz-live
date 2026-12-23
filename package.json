@@ -6,7 +6,9 @@
   "scripts": {
     "test": "vitest run",
     "server": "node --watch server/index.js",
-    "start": "node server/index.js"
+    "start": "node server/index.js",
+    "client": "vite",
+    "build": "tsc --noEmit && vite build"
   },
   "keywords": [],
   "author": "",

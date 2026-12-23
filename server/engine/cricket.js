@@ -302,3 +302,34 @@ export function applyBall(
     completedOver
   };
 }
+export function getPredictionTarget(previousState) {
+  const state = prepareState(previousState);
+
+  let over = Math.floor(state.legalBalls / 6) + 1;
+
+  if (state.overDeliveries > 0) {
+    over++;
+  }
+
+  if (over <= MAX_OVERS) {
+    return {
+      cycle: state.cycle,
+      innings: state.innings,
+      over
+    };
+  }
+
+  if (state.innings === 1) {
+    return {
+      cycle: state.cycle,
+      innings: 2,
+      over: 1
+    };
+  }
+
+  return {
+    cycle: state.cycle + 1,
+    innings: 1,
+    over: 1
+  };
+}
