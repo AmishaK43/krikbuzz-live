@@ -68,10 +68,12 @@ export default function App() {
     leaderboard,
     chat,
     status,
-    error
+    error,
+    savedAt
   } = useLiveMatch();
 
   const isLive = status === 'live';
+  const isOffline = status === 'offline';
 
   return (
     <div className="min-h-screen bg-background">
@@ -130,7 +132,9 @@ export default function App() {
               ) : (
                 <>
                   <WifiOff size={14} />
-                  <span>Reconnecting</span>
+                  <span>
+                    {isOffline ? 'OFFLINE' : 'Reconnecting'}
+                  </span>
                 </>
               )}
             </div>
@@ -207,7 +211,24 @@ export default function App() {
           </h1>
 
         </div>
+        {!isLive && match && savedAt && (
+          <div
+            role="status"
+            className="mb-5 rounded-xl border border-amber-500/20 bg-amber-500/10 p-4"
+          >
+            <p className="text-sm font-bold text-amber-400">
+              {isOffline
+              ? 'Offline scorecard'
+              : 'Showing last received scorecard'}
+            </p>
 
+            <p className="mt-1 text-xs text-muted">
+              Last updated: {new Date(savedAt).toLocaleString()}
+              {' · '}
+              Live updates will resume when connected.
+            </p>
+          </div>
+        )}
         {/* Error state */}
         {error && (
           <p
@@ -359,7 +380,17 @@ export default function App() {
 
               {/* Independent AI assistant card */}
               <div id="ask" tabIndex={-1} className="scroll-mt-36">
-                <AskPanel session={session} />
+                {isOffline ? (
+                  <section className="rounded-2xl border border-white/10 bg-surface p-5">
+                    <h2 className="font-bold">Ask the Match</h2>
+
+                    <p className="mt-2 text-sm text-muted">
+                      Connect to the internet to ask match questions.
+                    </p>
+                  </section>
+                ) : (
+                  <AskPanel session={session} />
+                )}
               </div>
 
             </div>

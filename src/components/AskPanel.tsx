@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { Sparkles, Send, Database } from 'lucide-react';
 import type { Session } from '../types/match';
-
+import VoiceInput from './VoiceInput';
 interface AskResponse {
   answer: string;
   source?: string;
@@ -142,7 +142,12 @@ export default function AskPanel({ session }: Props) {
           <Send size={18} />
         </button>
       </form>
-
+      <VoiceInput
+        onTranscript={text =>
+          setQuestion(text.slice(0, 300))
+        }
+        disabled={loading}
+      />
       <div aria-live="polite">
         {loading && (
           <div role="status" className="mt-4 animate-pulse rounded-xl bg-background p-4 text-sm text-muted">

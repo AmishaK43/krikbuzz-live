@@ -12,43 +12,139 @@ import type {
 type ConnectionStatus =
   | 'connecting'
   | 'live'
-  | 'reconnecting';
+  | 'reconnecting'
+  | 'offline';
+
+const CACHE_KEY = 'krikbuzz-scorecard-v1';
+
+interface SavedScorecard {
+  match: Match;
+  savedAt: number;
+}
+
+function loadScorecard(): SavedScorecard | null {
+  try {
+    const raw = localStorage.getItem(CACHE_KEY);
+
+    if (!raw) return null;
+
+    const data = JSON.parse(raw);
+
+    if (
+      data.match?.id !== 'demo' ||
+      !Number.isInteger(data.match.seq) ||
+      !data.match.scoreboard ||
+      !Number.isFinite(data.savedAt)
+    ) {
+      return null;
+    }
+
+    return data;
+
+  } catch {
+    return null;
+  }
+}
+
+function saveScorecard(match: Match): number {
+  const savedAt = Date.now();
+
+  try {
+    localStorage.setItem(
+      CACHE_KEY,
+      JSON.stringify({
+        match,
+        savedAt
+      })
+    );
+  } catch {
+    // Live functionality remains available
+    // if browser storage is unavailable.
+  }
+
+  return savedAt;
+}
 
 export function useLiveMatch() {
 
-  const [match, setMatch] = useState<Match | null>(null);
+  const [cached] = useState(loadScorecard);
 
-  const [balls, setBalls] = useState<Ball[]>([]);
+  const [match, setMatch] =
+    useState<Match | null>(
+      cached?.match ?? null
+    );
 
-  const [chat, setChat] = useState<ChatMessage[]>([]);
+  const [savedAt, setSavedAt] =
+    useState<number | null>(
+      cached?.savedAt ?? null
+    );
+
+  const [balls, setBalls] =
+    useState<Ball[]>([]);
+
+  const [chat, setChat] =
+    useState<ChatMessage[]>([]);
 
   const [leaderboard, setLeaderboard] =
     useState<LeaderboardEntry[]>([]);
 
   const [status, setStatus] =
-    useState<ConnectionStatus>('connecting');
+    useState<ConnectionStatus>(
+      navigator.onLine
+        ? 'connecting'
+        : 'offline'
+    );
 
-  const [error, setError] = useState('');
+  const [error, setError] =
+    useState('');
 
   useEffect(() => {
 
     let active = true;
+    let connecting = false;
+
     let socket: WebSocket | null = null;
+
     let cursor: number | null = null;
+
+    let currentMatch: Match | null =
+      cached?.match ?? null;
+
     let retryDelay = 1000;
     let leaderboardVersion = 0;
+    let generation = 0;
 
-    let timer: ReturnType<typeof setTimeout>;
+    let timer:
+      | ReturnType<typeof setTimeout>
+      | undefined;
+
+    function updateMatch(value: Match) {
+      currentMatch = value;
+
+      setMatch(value);
+
+      setSavedAt(
+        saveScorecard(value)
+      );
+    }
 
     function mergeChat(message: ChatMessage) {
+
       setChat(previous => {
-        if (previous.some(item => item.id === message.id)) {
+
+        if (
+          previous.some(
+            item => item.id === message.id
+          )
+        ) {
           return previous;
         }
 
         return [...previous, message]
           .sort((a, b) =>
-            a.createdAt.localeCompare(b.createdAt)
+            a.createdAt.localeCompare(
+              b.createdAt
+            )
           )
           .slice(-50);
       });
@@ -63,11 +159,17 @@ export function useLiveMatch() {
           leaderboard: LeaderboardEntry[];
         }>('/matches/demo/leaderboard');
 
-        if (active && version === leaderboardVersion) {
-          setLeaderboard(result.leaderboard);
+        if (
+          active &&
+          version === leaderboardVersion
+        ) {
+          setLeaderboard(
+            result.leaderboard
+          );
         }
+
       } catch {
-        // Preserve the existing leaderboard.
+        // Preserve existing leaderboard.
       }
 
       try {
@@ -80,6 +182,7 @@ export function useLiveMatch() {
             mergeChat(message);
           }
         }
+
       } catch {
         // Preserve existing messages.
       }
@@ -88,19 +191,53 @@ export function useLiveMatch() {
     function retry() {
       if (!active) return;
 
+      clearTimeout(timer);
+
+      if (!navigator.onLine) {
+        setStatus('offline');
+        return;
+      }
+
       setStatus('reconnecting');
 
-      timer = setTimeout(connect, retryDelay);
+      timer = setTimeout(
+        () => void connect(),
+        retryDelay
+      );
 
-      retryDelay = Math.min(retryDelay * 2, 10000);
+      retryDelay = Math.min(
+        retryDelay * 2,
+        10000
+      );
     }
 
     async function connect() {
 
-      if (!active) return;
+      if (!active || connecting) return;
+
+      if (!navigator.onLine) {
+        setStatus('offline');
+        return;
+      }
+
+      if (
+        socket &&
+        (
+          socket.readyState === WebSocket.OPEN ||
+          socket.readyState === WebSocket.CONNECTING
+        )
+      ) {
+        return;
+      }
+
+      connecting = true;
+
+      const attempt = ++generation;
 
       try {
 
+        // Fetch a fresh snapshot on initial connection.
+        // Existing connections resume from their cursor.
         if (cursor === null) {
 
           const snapshot = await api<{
@@ -108,11 +245,18 @@ export function useLiveMatch() {
             balls: Ball[];
           }>('/matches/demo/recent');
 
-          if (!active) return;
+          if (
+            !active ||
+            attempt !== generation ||
+            !navigator.onLine
+          ) {
+            return;
+          }
 
           cursor = snapshot.match.seq;
 
-          setMatch(snapshot.match);
+          updateMatch(snapshot.match);
+
           setBalls(snapshot.balls);
         }
 
@@ -121,81 +265,132 @@ export function useLiveMatch() {
             ? 'wss:'
             : 'ws:';
 
-        socket = new WebSocket(
+        const connection = new WebSocket(
           `${protocol}//${window.location.host}` +
           `/ws?matchId=demo&since=${cursor}`
         );
 
-        socket.onmessage = message => {
+        socket = connection;
 
-          if (!active) return;
+        connection.onmessage = message => {
 
-          const event = JSON.parse(message.data);
+          if (
+            !active ||
+            socket !== connection
+          ) {
+            return;
+          }
 
-          if (event.type === 'ball') {
+          try {
 
-            if (event.seq <= cursor!) return;
+            const event = JSON.parse(
+              message.data
+            );
 
-            if (event.seq !== cursor! + 1) {
-              socket?.close();
-              return;
+            if (event.type === 'ball') {
+
+              if (
+                !Number.isInteger(event.seq) ||
+                cursor === null
+              ) {
+                connection.close();
+                return;
+              }
+
+              if (event.seq <= cursor) return;
+
+              if (event.seq !== cursor + 1) {
+                connection.close();
+                return;
+              }
+
+              const ball = event as Ball;
+
+              cursor = ball.seq;
+
+              if (currentMatch) {
+                updateMatch({
+                  ...currentMatch,
+                  seq: ball.seq,
+                  scoreboard: ball.scoreboard,
+                  predictionTarget:
+                    ball.predictionTarget
+                });
+              }
+
+              setBalls(previous =>
+                [...previous, ball].slice(-40)
+              );
             }
 
-            const ball = event as Ball;
+            if (event.type === 'commentary') {
 
-            cursor = ball.seq;
+              setBalls(previous =>
+                previous.map(ball =>
+                  ball.seq === event.seq
+                    ? {
+                        ...ball,
+                        commentary:
+                          event.commentary,
+                        commentarySource: 'ai'
+                      }
+                    : ball
+                )
+              );
+            }
 
-            setMatch(previous => previous ? {
-              ...previous,
-              seq: ball.seq,
-              scoreboard: ball.scoreboard,
-              predictionTarget: ball.predictionTarget
-            } : previous);
+            if (event.type === 'chat') {
+              mergeChat(event.message);
+            }
 
-            setBalls(previous =>
-              [...previous, ball].slice(-40)
-            );
-          }
+            if (event.type === 'leaderboard') {
 
-          if (event.type === 'commentary') {
-            setBalls(previous =>
-              previous.map(ball =>
-                ball.seq === event.seq
-                  ? {
-                      ...ball,
-                      commentary: event.commentary,
-                      commentarySource: 'ai'
-                    }
-                  : ball
-              )
-            );
-          }
+              leaderboardVersion++;
 
-          if (event.type === 'chat') {
-            mergeChat(event.message);
-          }
+              setLeaderboard(
+                event.leaderboard
+              );
+            }
 
-          if (event.type === 'leaderboard') {
-            leaderboardVersion++;
-            setLeaderboard(event.leaderboard);
-          }
+            if (event.type === 'ready') {
 
-          if (event.type === 'ready') {
-            retryDelay = 1000;
-            setStatus('live');
-            setError('');
+              if (event.seq !== cursor) {
+                connection.close();
+                return;
+              }
 
-            void refreshCommunity();
+              retryDelay = 1000;
+
+              setStatus('live');
+              setError('');
+
+              void refreshCommunity();
+            }
+
+          } catch {
+            connection.close();
           }
         };
 
-        socket.onerror = () => {
-          setError('Connection interrupted. Reconnecting...');
+        connection.onerror = () => {
+          if (
+            !active ||
+            socket !== connection
+          ) return;
+
+          setError(
+            'Connection interrupted. Reconnecting...'
+          );
         };
 
-        socket.onclose = event => {
+        connection.onclose = event => {
 
-          if (!active) return;
+          if (
+            !active ||
+            socket !== connection
+          ) return;
+
+          socket = null;
 
           if (event.code === 1008) {
             cursor = null;
@@ -206,7 +401,10 @@ export function useLiveMatch() {
 
       } catch (err) {
 
-        if (!active) return;
+        if (
+          !active ||
+          attempt !== generation
+        ) return;
 
         setError(
           err instanceof Error
@@ -215,18 +413,79 @@ export function useLiveMatch() {
         );
 
         retry();
+
+      } finally {
+
+        if (attempt === generation) {
+          connecting = false;
+        }
       }
     }
+
+    function handleOffline() {
+
+      generation++;
+
+      connecting = false;
+
+      clearTimeout(timer);
+
+      setStatus('offline');
+      setError('');
+
+      const previousSocket = socket;
+
+      socket = null;
+
+      previousSocket?.close();
+    }
+
+    function handleOnline() {
+      if (!active) return;
+
+      clearTimeout(timer);
+
+      retryDelay = 1000;
+
+      setStatus('reconnecting');
+
+      void connect();
+    }
+
+    window.addEventListener(
+      'online',
+      handleOnline
+    );
+
+    window.addEventListener(
+      'offline',
+      handleOffline
+    );
 
     void connect();
 
     return () => {
+
       active = false;
+
+      generation++;
+
       clearTimeout(timer);
+
+      window.removeEventListener(
+        'online',
+        handleOnline
+      );
+
+      window.removeEventListener(
+        'offline',
+        handleOffline
+      );
+
       socket?.close();
     };
 
-  }, []);
+  }, [cached]);
 
   return {
     match,
@@ -234,6 +493,7 @@ export function useLiveMatch() {
     chat,
     leaderboard,
     status,
-    error
+    error,
+    savedAt
   };
 }
