@@ -76,18 +76,18 @@ function createCommentary(event) {
 }
 
 async function persistBall(matchId, outcome) {
+  const transactionStarted = performance.now();
   const ball = await prisma.$transaction(async (tx) => {
 
     // Lock the match row before allocating a sequence.
-    await tx.$queryRaw`
-      SELECT id FROM "Match"
+    const rows = await tx.$queryRaw`
+      SELECT id, seq, state
+      FROM "Match"
       WHERE id = ${matchId}
       FOR UPDATE
     `;
 
-    const match = await tx.match.findUnique({
-      where: { id: matchId }
-    });
+    const match = rows[0];
 
     if (!match) {
       const error = new Error('Match not found');
@@ -135,10 +135,30 @@ async function persistBall(matchId, outcome) {
     return storedBall;
   });
 
+  const transactionMs =
+    performance.now() - transactionStarted;
+
   const event = formatBall(ball);
+
+  const broadcastStarted = performance.now();
 
   // Broadcast only after database commit.
   matchEvents.emit('ball', event);
+
+  const broadcastMs =
+    performance.now() - broadcastStarted;
+
+  if (
+    event.seq % 10 === 0 ||
+    transactionMs > 100 ||
+    broadcastMs > 50
+  ) {
+    console.log(
+      `[PERF] Ball ${event.seq} | ` +
+      `Transaction: ${transactionMs.toFixed(2)}ms | ` +
+      `Fan-out: ${broadcastMs.toFixed(2)}ms`
+    );
+  }
   queueCommentary(event, update => {
     matchEvents.emit('commentary', update);
   });

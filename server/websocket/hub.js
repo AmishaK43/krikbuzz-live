@@ -8,47 +8,65 @@ import {
 
 const clients = new Set();
 
-function send(client, event) {
+function send(client, event, serialized) {
   if (client.ws.readyState !== WebSocket.OPEN) {
     return false;
   }
 
-  // Disconnect slow clients before memory builds up.
+  // Prevent unbounded memory growth from slow fans.
   if (client.ws.bufferedAmount > 1000000) {
     client.ws.close(1013, 'Reconnect for replay');
     return false;
   }
 
-  client.ws.send(JSON.stringify(event));
+  client.ws.send(
+    serialized ?? JSON.stringify(event)
+  );
 
   return true;
 }
 
-function deliver(client, event) {
+function deliver(client, event, serialized) {
   if (event.type === 'ball') {
 
-    // Prevent duplicates.
-    if (event.seq <= client.lastSeq) return;
-
-    // Never silently skip a delivery.
-    if (event.seq !== client.lastSeq + 1) {
-      client.ws.close(1013, 'Sequence gap. Reconnect');
+    // Ignore previously delivered events.
+    if (event.seq <= client.lastSeq) {
       return;
     }
 
-    if (send(client, event)) {
+    // Never silently skip a sequence.
+    if (event.seq !== client.lastSeq + 1) {
+      client.ws.close(
+        1013,
+        'Sequence gap. Reconnect'
+      );
+
+      return;
+    }
+
+    if (send(client, event, serialized)) {
       client.lastSeq = event.seq;
     }
 
     return;
   }
 
-  send(client, event);
+  send(client, event, serialized);
 }
 
 export function broadcastMatch(matchId, event) {
+
+  // Serialize once, reuse for every connected fan.
+  const serialized = JSON.stringify(event);
+
   for (const client of clients) {
-    if (client.matchId !== matchId) continue;
+    if (client.matchId !== matchId) {
+      continue;
+    }
+
+    if (client.ws.readyState !== WebSocket.OPEN) {
+      continue;
+    }
 
     if (client.replaying) {
       client.pending.push(event);
@@ -56,12 +74,12 @@ export function broadcastMatch(matchId, event) {
       if (client.pending.length > 2000) {
         client.ws.close(1013, 'Replay backlog');
       }
+
     } else {
-      deliver(client, event);
+      deliver(client, event, serialized);
     }
   }
 }
-
 export function initializeWebSocket(server) {
   const wss = new WebSocketServer({
     noServer: true,
