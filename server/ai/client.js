@@ -11,24 +11,58 @@ export function isAIConfigured() {
 const sleep = ms =>
   new Promise(resolve => setTimeout(resolve, ms));
 
+function getRetryDelay(headers) {
+  const value = headers.get('retry-after');
+
+  if (!value) {
+    return 30000;
+  }
+
+  const seconds = Number(value);
+
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return seconds * 1000;
+  }
+
+  const date = Date.parse(value);
+
+  if (Number.isFinite(date)) {
+    return Math.max(
+      0,
+      date - Date.now()
+    );
+  }
+
+  return 30000;
+}
+
 export async function askLLM(
   system,
   input,
   {
     timeoutMs = 20000,
-    retries = 1
+    retries = 1,
+    maxCompletionTokens = 512
   } = {}
 ) {
   if (!isAIConfigured()) {
-    throw new Error('AI provider is not configured');
+    throw new Error(
+      'AI provider is not configured'
+    );
   }
 
-  for (let attempt = 0; attempt <= retries; attempt++) {
+  const baseURL = process.env.LLM_BASE_URL
+    .replace(/\/$/, '');
+
+  for (
+    let attempt = 0;
+    attempt <= retries;
+    attempt++
+  ) {
 
     try {
-
       const response = await fetch(
-        process.env.LLM_BASE_URL + '/chat/completions',
+        baseURL + '/chat/completions',
         {
           method: 'POST',
 
@@ -42,7 +76,9 @@ export async function askLLM(
           body: JSON.stringify({
             model: process.env.LLM_MODEL,
             temperature: 0,
-            max_completion_tokens: 512,
+
+            max_completion_tokens:
+              maxCompletionTokens,
 
             messages: [
               {
@@ -61,21 +97,42 @@ export async function askLLM(
       );
 
       if (!response.ok) {
-
         const error = new Error(
-          'AI provider returned HTTP ' + response.status
+          'AI provider returned HTTP ' +
+          response.status
         );
 
         error.status = response.status;
+
+        if (response.status === 429) {
+
+          error.retryAfterMs = getRetryDelay(
+            response.headers
+          );
+
+          error.remainingRequests =
+            response.headers.get(
+              'x-ratelimit-remaining-requests'
+            );
+
+          error.remainingTokens =
+            response.headers.get(
+              'x-ratelimit-remaining-tokens'
+            );
+        }
 
         throw error;
       }
 
       const data = await response.json();
 
-      const result = data.choices?.[0]?.message?.content;
+      const result =
+        data.choices?.[0]?.message?.content;
 
-      if (!result) {
+      if (
+        typeof result !== 'string' ||
+        !result.trim()
+      ) {
         throw new Error('Empty AI response');
       }
 
@@ -93,11 +150,14 @@ export async function askLLM(
         throw error;
       }
 
+      const delay =
+        1000 * Math.pow(2, attempt);
+
       console.warn(
-        'Temporary AI failure. Retrying once...'
+        `Temporary AI failure. Retrying in ${delay}ms`
       );
 
-      await sleep(1000);
+      await sleep(delay);
     }
   }
 }

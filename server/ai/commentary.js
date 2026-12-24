@@ -1,127 +1,182 @@
 import prisma from '../config/db.js';
+
 import {
   askLLM,
   isAIConfigured
 } from './client.js';
 
+// Batching configuration
+const BATCH_SIZE = 12;
+const BATCH_WAIT_MS = 15000;
+
+const MAX_PENDING = 300;
+const MAX_CACHE = 5000;
+const MAX_ATTEMPTS = 2;
+
 const queue = [];
+const cache = new Map();
 
-const MAX_CONCURRENT = 5;
-const MAX_PENDING = 50;
-
-let active = 0;
+let running = false;
+let timer = null;
+let timerAt = 0;
 let cooldownUntil = 0;
+let cacheLoaded = false;
+
+// Only factually valid commentary options.
+const descriptions = {
+  '0': [
+    'Dot ball! No run scored.',
+    'A scoreless delivery.',
+    'No addition to the total.'
+  ],
+
+  '1': [
+    'A single taken.',
+    'One run added to the score.',
+    'The batter collects a single.'
+  ],
+
+  '2': [
+    'Two runs added.',
+    'The batter collects a pair.',
+    'Two runs for the batting side.'
+  ],
+
+  '3': [
+    'Three runs taken.',
+    'The batter collects three.',
+    'Three more runs on the board.'
+  ],
+
+  '4': [
+    'Four runs!',
+    'A boundary worth four!',
+    'Four more for the batting side.'
+  ],
+
+  '6': [
+    'Six runs!',
+    'Maximum! Six added.',
+    'The batter collects six.'
+  ],
+
+  W: [
+    'WICKET! The batter is dismissed.',
+    'A breakthrough for the bowling side!',
+    'A wicket for the bowling side.'
+  ],
+
+  WD: [
+    'Wide ball. One extra added.',
+    'The batting side receives a wide.',
+    'One extra for the wide delivery.'
+  ],
+
+  NB: [
+    'No-ball! One extra added.',
+    'An extra run from the no-ball.',
+    'No-ball called. One extra.'
+  ]
+};
 
 function commentaryOptions(ball) {
-  const lead = `${ball.bowler} to ${ball.batter}: `;
 
-  const descriptions = {
-    '0': [
-      'Dot ball! No run scored.',
-      'A scoreless delivery.',
-      'No addition to the total.'
-    ],
+  const options =
+    descriptions[ball.outcome] || [];
 
-    '1': [
-      'A single taken.',
-      'One run added to the score.',
-      'The batter collects a single.'
-    ],
+  const lead =
+    `${ball.bowler} to ${ball.batter}: `;
 
-    '2': [
-      'Two runs added.',
-      'The batter collects a pair.',
-      'Another two for the batting side.'
-    ],
-
-    '3': [
-      'Three runs taken.',
-      'The batter collects three.',
-      'Three more runs on the board.'
-    ],
-
-    '4': [
-      'Four runs!',
-      'A boundary worth four!',
-      'Four more for the batting side.'
-    ],
-
-    '6': [
-      'Six runs!',
-      'Maximum! Six added.',
-      'The batter collects six.'
-    ],
-
-    W: [
-      'WICKET! The batter is dismissed.',
-      'A breakthrough for the bowling side!',
-      'Another wicket falls.'
-    ],
-
-    WD: [
-      'Wide ball. One extra added.',
-      'The batting side receives a wide.',
-      'One extra for the wide delivery.'
-    ],
-
-    NB: [
-      'No-ball! One extra added.',
-      'An extra run from the no-ball.',
-      'No-ball called. One extra.'
-    ]
-  };
-
-  return descriptions[ball.outcome].map(
+  return options.map(
     description => lead + description
   );
 }
 
-async function generateCommentary(ball, onUpdate) {
+// Cache only the same factual delivery context.
+// A different player or outcome gets a different key.
+function cacheKey(ball) {
+  return JSON.stringify([
+    ball.matchId,
+    ball.batter,
+    ball.bowler,
+    ball.outcome,
+    ball.runs,
+    ball.extras ?? null,
+    ball.wicket
+  ]);
+}
 
-  const options = commentaryOptions(ball);
+function addToCache(key, commentary) {
+  cache.delete(key);
 
-  const response = await askLLM(
-    `You are a live cricket commentator.
+  cache.set(key, commentary);
 
-     Select the most engaging accurate
-     commentary option for this delivery.
+  if (cache.size > MAX_CACHE) {
+    const oldestKey =
+      cache.keys().next().value;
 
-     Use only the supplied delivery data.
-
-     Do not invent shots, records, player
-     statistics or match events.
-
-     Return exactly A, B or C.`,
-    {
-      delivery: {
-        batter: ball.batter,
-        bowler: ball.bowler,
-        outcome: ball.outcome,
-        runs: ball.runs,
-        extras: ball.extras,
-        wicket: ball.wicket
-      },
-      options: {
-        A: options[0],
-        B: options[1],
-        C: options[2]
-      }
-    },
-    {
-      timeoutMs: 12000,
-      retries: 0
-    }
-  );
-
-  const selected = {
-    A: options[0],
-    B: options[1],
-    C: options[2]
-  }[response];
-
-  if (!selected) {
-    throw new Error('Invalid commentary response');
+    cache.delete(oldestKey);
   }
+}
+
+// Recover previously AI-selected commentary.
+async function loadCache() {
+  if (cacheLoaded) return;
+
+  cacheLoaded = true;
+
+  try {
+    const previous = await prisma.ball.findMany({
+      where: {
+        matchId: 'demo',
+        commentarySource: 'ai'
+      },
+
+      orderBy: {
+        seq: 'desc'
+      },
+
+      take: 500,
+
+      select: {
+        payload: true,
+        commentary: true
+      }
+    });
+
+    for (const row of previous.reverse()) {
+      const ball = row.payload;
+
+      const options = commentaryOptions(ball);
+
+      // Never reuse an unvalidated commentary line.
+      if (options.includes(row.commentary)) {
+
+        addToCache(
+          cacheKey(ball),
+          row.commentary
+        );
+      }
+    }
+
+    console.log(
+      `[AI] Recovered ${cache.size} cached contexts`
+    );
+
+  } catch (error) {
+    console.warn(
+      '[AI] Cache recovery failed:',
+      error.message
+    );
+  }
+}
+
+async function saveCommentary(
+  job,
+  commentary,
+  cached = false
+) {
+  const { ball, onUpdate } = job;
 
   await prisma.ball.update({
     where: {
@@ -130,8 +185,9 @@ async function generateCommentary(ball, onUpdate) {
         seq: ball.seq
       }
     },
+
     data: {
-      commentary: selected,
+      commentary,
       commentarySource: 'ai'
     }
   });
@@ -140,44 +196,359 @@ async function generateCommentary(ball, onUpdate) {
     type: 'commentary',
     matchId: ball.matchId,
     seq: ball.seq,
-    commentary: selected,
-    commentarySource: 'ai'
+    commentary,
+    commentarySource: 'ai',
+
+    commentaryMode:
+      cached ? 'cached' : 'generated'
   });
 }
 
-function processQueue() {
+function trimQueue() {
+  if (queue.length > MAX_PENDING) {
+    const excess =
+      queue.length - MAX_PENDING;
 
-  while (
-    active < MAX_CONCURRENT &&
-    queue.length > 0
+    queue.splice(0, excess);
+
+    console.warn(
+      `[AI] ${excess} queued deliveries retain fallback commentary`
+    );
+  }
+}
+
+function schedule(delay) {
+  if (running || queue.length === 0) {
+    return;
+  }
+
+  const safeDelay = Math.max(
+    0,
+    Math.min(delay, 2147483647)
+  );
+
+  const dueAt = Date.now() + safeDelay;
+
+  if (timer && timerAt <= dueAt) {
+    return;
+  }
+
+  if (timer) {
+    clearTimeout(timer);
+  }
+
+  timerAt = dueAt;
+
+  timer = setTimeout(() => {
+    timer = null;
+
+    processQueue().catch(error => {
+      console.error(
+        '[AI] Worker failure:',
+        error.message
+      );
+    });
+
+  }, safeDelay);
+}
+
+function scheduleNext() {
+  if (running || !queue.length) {
+    return;
+  }
+
+  // Cached commentary works even during API cooldown.
+  if (
+    queue.some(job =>
+      cache.has(job.key)
+    )
+  ) {
+    schedule(0);
+    return;
+  }
+
+  if (Date.now() < cooldownUntil) {
+    schedule(
+      cooldownUntil - Date.now()
+    );
+
+    return;
+  }
+
+  if (queue.length >= BATCH_SIZE) {
+    schedule(0);
+    return;
+  }
+
+  const waitingTime =
+    Date.now() - queue[0].queuedAt;
+
+  schedule(
+    Math.max(
+      0,
+      BATCH_WAIT_MS - waitingTime
+    )
+  );
+}
+
+async function safelySave(
+  job,
+  commentary,
+  cached
+) {
+
+  try {
+    await saveCommentary(
+      job,
+      commentary,
+      cached
+    );
+
+  } catch (error) {
+    console.warn(
+      `[AI] Unable to save commentary for ball ${
+        job.ball.seq
+      }: ${error.message}`
+    );
+
+    // Persisted fallback remains available.
+  }
+}
+
+async function generateBatch(batch) {
+
+  // Group identical factual contexts.
+  const groups = new Map();
+
+  for (const job of batch) {
+    if (!groups.has(job.key)) {
+      groups.set(job.key, []);
+    }
+
+    groups.get(job.key).push(job);
+  }
+
+  const unique = [...groups.values()];
+
+  const result = await askLLM(
+    `You are a live cricket commentator.
+
+     For every supplied delivery, select
+     one accurate commentary option.
+
+     The options for each outcome are
+     ordered A, B and C.
+
+     Use only the supplied facts.
+     Do not invent events or statistics.
+
+     Return one letter per delivery,
+     in the same order.
+     Return only A, B or C characters,
+     without explanations.`,
+
+    {
+      options: descriptions,
+
+      deliveries: unique.map(group => {
+        const ball = group[0].ball;
+
+        return {
+          batter: ball.batter,
+          bowler: ball.bowler,
+          outcome: ball.outcome,
+          runs: ball.runs,
+          extras: ball.extras ?? null,
+          wicket: ball.wicket
+        };
+      })
+    },
+
+    {
+      timeoutMs: 20000,
+      retries: 0,
+      maxCompletionTokens: 1024
+    }
+  );
+
+  const selections = result
+    .trim()
+    .toUpperCase()
+    .replace(/[\s,]+/g, '');
+
+  if (
+    !/^[ABC]+$/.test(selections) ||
+    selections.length !== unique.length
+  ) {
+    throw new Error(
+      'Invalid AI batch commentary response'
+    );
+  }
+
+  for (
+    let index = 0;
+    index < unique.length;
+    index++
   ) {
 
-    const { ball, onUpdate } = queue.shift();
+    const group = unique[index];
 
-    if (Date.now() < cooldownUntil) {
+    const job = group[0];
+
+    const options =
+      commentaryOptions(job.ball);
+
+    const optionIndex = {
+      A: 0,
+      B: 1,
+      C: 2
+    }[selections[index]];
+
+    const commentary =
+      options[optionIndex];
+
+    if (!commentary) {
       continue;
     }
 
-    active++;
+    addToCache(
+      job.key,
+      commentary
+    );
 
-    generateCommentary(ball, onUpdate)
-      .catch(error => {
+    for (let i = 0; i < group.length; i++) {
+      await safelySave(
+        group[i],
+        commentary,
+        i > 0
+      );
+    }
+  }
 
-        console.warn(
-          'Commentary fallback for ball',
-          ball.seq,
-          error.message
+  console.log(
+    `[AI] Batch completed: ${batch.length} deliveries, ` +
+    `${unique.length} unique contexts`
+  );
+}
+
+async function processQueue() {
+  if (running) return;
+
+  running = true;
+
+  try {
+    await loadCache();
+
+    // Process cache hits without consuming API quota.
+    const cachedJobs = [];
+
+    for (
+      let index = queue.length - 1;
+      index >= 0 &&
+      cachedJobs.length < BATCH_SIZE;
+      index--
+    ) {
+
+      const job = queue[index];
+
+      if (cache.has(job.key)) {
+        cachedJobs.push(job);
+
+        queue.splice(index, 1);
+      }
+    }
+
+    cachedJobs.reverse();
+
+    for (const job of cachedJobs) {
+      await safelySave(
+        job,
+        cache.get(job.key),
+        true
+      );
+    }
+
+    if (cachedJobs.length) {
+      console.log(
+        `[AI] Reused ${cachedJobs.length} cached commentaries`
+      );
+    }
+
+    // Retain pending work during rate-limit cooldown.
+    if (Date.now() < cooldownUntil) {
+      return;
+    }
+
+    if (!queue.length) return;
+
+    const batch = queue.splice(
+      0,
+      BATCH_SIZE
+    );
+
+    try {
+      await generateBatch(batch);
+
+    } catch (error) {
+
+      if (error.status === 429) {
+
+        const delay = Math.max(
+          30000,
+          error.retryAfterMs || 0
         );
 
-        if (error.status === 429) {
-          cooldownUntil = Date.now() + 30000;
+        cooldownUntil =
+          Date.now() + delay;
+
+        // Preserve queued deliveries for recovery.
+        queue.unshift(...batch);
+
+        trimQueue();
+
+        console.warn(
+          `[AI] Rate limited. Cooling down for ${
+            Math.ceil(delay / 1000)
+          } seconds`
+        );
+
+        console.warn(
+          '[AI] Remaining requests:',
+          error.remainingRequests ?? 'unknown',
+          '| Remaining tokens:',
+          error.remainingTokens ?? 'unknown'
+        );
+
+      } else {
+
+        const retryableJobs = [];
+
+        for (const job of batch) {
+          job.attempts++;
+
+          if (job.attempts < MAX_ATTEMPTS) {
+            retryableJobs.push(job);
+          }
         }
 
-      })
-      .finally(() => {
-        active--;
-        processQueue();
-      });
+        queue.unshift(...retryableJobs);
+
+        trimQueue();
+
+        cooldownUntil =
+          Date.now() + 5000;
+
+        console.warn(
+          '[AI] Batch failed:',
+          error.message
+        );
+      }
+    }
+
+  } finally {
+    running = false;
+
+    scheduleNext();
   }
 }
 
@@ -185,9 +556,19 @@ export function queueCommentary(ball, onUpdate) {
 
   if (!isAIConfigured()) return;
 
-  if (queue.length >= MAX_PENDING) return;
+  const options = commentaryOptions(ball);
 
-  queue.push({ ball, onUpdate });
+  if (options.length !== 3) return;
 
-  setImmediate(processQueue);
+  queue.push({
+    ball,
+    onUpdate,
+    key: cacheKey(ball),
+    queuedAt: Date.now(),
+    attempts: 0
+  });
+
+  trimQueue();
+
+  scheduleNext();
 }
