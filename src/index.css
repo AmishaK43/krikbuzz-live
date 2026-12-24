@@ -41,3 +41,110 @@ button:disabled {
   background: #c4f82a;
   color: #080d15;
 }
+
+html {
+  scroll-behavior: smooth;
+}
+
+#root > div.min-h-screen {
+  background:
+    radial-gradient(
+      ellipse at 15% 0%,
+      rgba(196, 248, 42, 0.045),
+      transparent 35%
+    ),
+    #080d15;
+}
+
+::selection {
+  background: #c4f82a;
+  color: #080d15;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #344154;
+  border-radius: 10px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #65758a;
+}
+
+button,
+a,
+input {
+  transition:
+    background-color 180ms ease,
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    color 180ms ease;
+}
+
+button:not(:disabled):active {
+  transform: scale(0.98);
+}
+
+:focus-visible {
+  outline: 2px solid #c4f82a;
+  outline-offset: 4px;
+}
+
+section[id] {
+  scroll-margin-top: 90px;
+}
+
+@keyframes livePulse {
+  0%, 100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.live-pulse {
+  animation: livePulse 1.8s ease-in-out infinite;
+}
+
+@keyframes scoreFlash {
+  from {
+    opacity: 0.65;
+    transform: translateY(3px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.score-flash {
+  animation: scoreFlash 350ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .live-pulse,
+  .score-flash {
+    animation: none;
+  }
+
+  button,
+  a,
+  input {
+    transition: none;
+  }
+}

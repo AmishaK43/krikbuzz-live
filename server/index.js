@@ -1,5 +1,7 @@
 import 'dotenv/config';
+
 import { createServer } from 'node:http';
+
 import app from './app.js';
 import prisma from './config/db.js';
 
@@ -11,55 +13,118 @@ import {
   startSimulator,
   stopSimulator
 } from './services/simulator.service.js';
+
 import {
   initializeWebSocket
 } from './websocket/hub.js';
+
 import {
   connectRedis,
   disconnectRedis
 } from './config/redis.js';
+
 const PORT = Number(process.env.PORT || 4000);
 
 const server = createServer(app);
+
 const stopWebSocket = initializeWebSocket(server);
+
+let shuttingDown = false;
 
 async function startServer() {
   try {
     await prisma.$connect();
-    await connectRedis();
+
     console.log(
       'PostgreSQL connected successfully'
+    );
+
+    await connectRedis();
+
+    console.log(
+      'Redis connected successfully'
     );
 
     await initializeDemoMatch();
 
     console.log('Demo match initialized');
 
-    server.listen(PORT, () => {
-      console.log(
-        `Krikbuzz Live running on http://localhost:${PORT}`
-      );
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
 
-      if (process.env.DISABLE_SIMULATOR !== '1') {
-        startSimulator();
-      }
+      server.listen(PORT, '0.0.0.0', () => {
+        server.removeListener('error', reject);
+        resolve();
+      });
     });
+
+    console.log(
+      `Krikbuzz Live running on port ${PORT}`
+    );
+
+    if (process.env.DISABLE_SIMULATOR !== '1') {
+      startSimulator();
+    }
 
   } catch (error) {
     console.error('Server startup failed:', error);
-    await prisma.$disconnect();
+
+    await Promise.allSettled([
+      prisma.$disconnect(),
+      disconnectRedis()
+    ]);
+
     process.exit(1);
   }
 }
 
 async function shutdown() {
-  await stopSimulator();
-  stopWebSocket();
-  server.close(async () => {
-    await prisma.$disconnect();
-    await disconnectRedis();
+  if (shuttingDown) {
+    return;
+  }
+
+  shuttingDown = true;
+
+  console.log('Gracefully shutting down...');
+
+  const forceExit = setTimeout(() => {
+    console.error('Shutdown timed out');
+    process.exit(1);
+  }, 15000);
+
+  forceExit.unref();
+
+  try {
+    await stopSimulator();
+
+    stopWebSocket();
+
+    await new Promise((resolve, reject) => {
+      server.close(error => {
+        if (error) {
+          reject(error);
+        } else {
+          resolve();
+        }
+      });
+    });
+
+    await Promise.allSettled([
+      prisma.$disconnect(),
+      disconnectRedis()
+    ]);
+
+    clearTimeout(forceExit);
+
+    console.log('Server stopped successfully');
+
     process.exit(0);
-  });
+
+  } catch (error) {
+    console.error('Shutdown failed:', error);
+
+    process.exit(1);
+  }
 }
 
 process.on('SIGINT', shutdown);

@@ -2,45 +2,66 @@ import {
   Activity,
   Wifi,
   WifiOff,
-  LoaderCircle
+  LoaderCircle,
+  Radio,
+  Target,
+  Trophy,
+  MessageCircle,
+  Sparkles,
+  UserRound,
+  List
 } from 'lucide-react';
+
 import { useState } from 'react';
-import AuthPanel from './components/AuthPanel';
 import type { Session } from './types/match';
+
 import { useLiveMatch } from './hooks/useLiveMatch';
+
+import AuthPanel from './components/AuthPanel';
 import Leaderboard from './components/Leaderboard';
 import Scoreboard from './components/Scoreboard';
 import Commentary from './components/Commentary';
 import PredictionPanel from './components/PredictionPanel';
 import ChatPanel from './components/ChatPanel';
 import AskPanel from './components/AskPanel';
+
+const navigation = [
+  { label: 'Live Score', id: 'score', icon: Activity },
+  { label: 'Commentary', id: 'commentary', icon: List },
+  { label: 'Predict', id: 'predict', icon: Target },
+  { label: 'Leaderboard', id: 'leaderboard', icon: Trophy },
+  { label: 'Fan Chat', id: 'chat', icon: MessageCircle },
+  { label: 'Ask AI', id: 'ask', icon: Sparkles },
+  { label: 'Account', id: 'account', icon: UserRound }
+];
+
 export default function App() {
   const [session, setSession] = useState<Session | null>(() => {
-
     try {
-
       const saved = sessionStorage.getItem('krikbuzz-session');
-
       return saved ? JSON.parse(saved) : null;
-
     } catch {
       return null;
     }
   });
 
   function updateSession(value: Session | null) {
-
     setSession(value);
 
-    if (value) {
-      sessionStorage.setItem(
-        'krikbuzz-session',
-        JSON.stringify(value)
-      );
-    } else {
-      sessionStorage.removeItem('krikbuzz-session');
+    try {
+      if (value) {
+        sessionStorage.setItem(
+          'krikbuzz-session',
+          JSON.stringify(value)
+        );
+      } else {
+        sessionStorage.removeItem('krikbuzz-session');
+      }
+    } catch {
+      // The current session remains usable if storage is unavailable.
     }
   }
+
   const {
     match,
     balls,
@@ -50,130 +71,219 @@ export default function App() {
     error
   } = useLiveMatch();
 
+  const isLive = status === 'live';
+
   return (
     <div className="min-h-screen bg-background">
 
-      <header className="sticky top-0 z-20
-        border-b border-slate-800 bg-background/95
-        backdrop-blur-xl">
+      <a
+        href="#main-content"
+        className="sr-only z-50 rounded-lg bg-accent p-3 text-black focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
+      >
+        Skip to match content
+      </a>
 
-        <div className="mx-auto flex max-w-7xl
-          items-center justify-between px-4 py-4 sm:px-8">
+      {/* Header */}
+      <header className="sticky top-0 z-30 border-b border-white/10 bg-background/95 backdrop-blur-xl">
 
-          <div className="flex items-center gap-3">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-4 sm:px-8">
 
-            <div className="rounded-xl bg-accent
-              p-2 text-background">
-
-              <Activity size={24} />
-
+          {/* Brand */}
+          <a
+            href="#main-content"
+            className="flex min-w-0 items-center gap-2 sm:gap-3"
+          >
+            <div className="shrink-0 rounded-xl bg-accent p-2 text-background">
+              <Activity size={23} />
             </div>
 
-            <span className="text-xl font-black">
-              Krikbuzz<span className="text-accent">Live</span>
+            <span className="text-lg font-black tracking-tight sm:text-xl">
+              Krikbuzz
+              <span className="text-accent">Live</span>
             </span>
+          </a>
 
-          </div>
+          <div className="flex shrink-0 items-center gap-3">
 
-          <div
-            role="status"
-            className="flex items-center gap-2 text-xs
-              font-semibold">
+            {/* Connection status */}
+            <div
+              role="status"
+              className={`flex items-center gap-2 rounded-full border px-3 py-2 text-xs font-bold ${
+                isLive
+                  ? 'border-accent/20 bg-accent/10 text-accent'
+                  : 'border-amber-500/20 bg-amber-500/10 text-amber-400'
+              }`}
+            >
+              {isLive ? (
+                <>
+                  <Wifi size={14} className="live-pulse" />
+                  <span>LIVE</span>
+                </>
+              ) : status === 'connecting' ? (
+                <>
+                  <LoaderCircle
+                    size={14}
+                    className="animate-spin"
+                  />
+                  <span>Connecting</span>
+                </>
+              ) : (
+                <>
+                  <WifiOff size={14} />
+                  <span>Reconnecting</span>
+                </>
+              )}
+            </div>
 
-            {status === 'live' ? (
-              <>
-                <Wifi size={16} className="text-accent" />
-                <span className="text-accent">LIVE</span>
-              </>
-            ) : (
-              <>
-                <WifiOff size={16} className="text-amber-400"/>
-                <span className="text-amber-400">
-                  Reconnecting
+            {session && (
+              <a
+                href="#account"
+                aria-label="Your fan account"
+                className="hidden max-w-[160px] items-center gap-2 rounded-full border border-white/10 px-3 py-2 text-sm hover:border-accent sm:flex"
+              >
+                <UserRound size={16} className="shrink-0 text-accent" />
+
+                <span className="truncate">
+                  {session.user.name}
                 </span>
-              </>
+              </a>
             )}
 
           </div>
-
         </div>
+
+        {/* Quick navigation */}
+        {match && (
+          <nav
+            aria-label="Match navigation"
+            className="border-t border-white/5"
+          >
+            <div className="mx-auto flex max-w-7xl gap-1 overflow-x-auto px-3 py-2 sm:gap-3 sm:px-8">
+
+              {navigation.map(item => {
+                const Icon = item.icon;
+
+                return (
+                  <a
+                    key={item.id}
+                    href={`#${item.id}`}
+                    className="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-medium text-muted hover:bg-white/5 hover:text-accent sm:text-sm"
+                  >
+                    <Icon size={15} />
+                    {item.label}
+                  </a>
+                );
+              })}
+
+            </div>
+          </nav>
+        )}
 
       </header>
 
-      <main className="mx-auto max-w-7xl
-        px-4 py-8 sm:px-8">
+      {/* Main content */}
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="mx-auto max-w-7xl scroll-mt-36 px-4 py-6 sm:px-8 sm:py-8"
+      >
 
-        <p className="mb-2 text-xs font-semibold
-          uppercase tracking-[0.2em] text-accent">
+        {/* Match heading */}
+        <div className="mb-6">
 
-          Match centre
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <span className="rounded-full border border-white/10 px-3 py-1 text-xs text-muted">
+              5-over cricket
+            </span>
 
-        </p>
+            <span className="flex items-center gap-2 rounded-full bg-accent/10 px-3 py-1 text-xs font-semibold text-accent">
+              <Radio size={13} />
+              Demo simulation
+            </span>
+          </div>
 
-        <h1 className="mb-6 text-2xl font-bold sm:text-3xl">
+          <h1 className="text-2xl font-black tracking-tight sm:text-4xl">
+            {match?.name || 'Live cricket'}
+          </h1>
 
-          {match?.name || 'Live cricket'}
+        </div>
 
-        </h1>
-
+        {/* Error state */}
         {error && (
-          <p role="alert" className="mb-5 rounded-xl
-            bg-amber-500/10 p-4 text-sm text-amber-300">
-
+          <p
+            role="alert"
+            className="mb-5 rounded-xl border border-amber-500/20 bg-amber-500/10 p-4 text-sm text-amber-300"
+          >
             {error}
-
           </p>
         )}
 
+        {/* Loading state */}
         {!match ? (
-
-          <div className="flex min-h-[300px] flex-col
-            items-center justify-center gap-4
-            rounded-3xl border border-slate-800
-            bg-surface text-muted">
-
+          <div
+            role="status"
+            className="flex min-h-[300px] flex-col items-center justify-center gap-4 rounded-3xl border border-white/10 bg-surface text-muted"
+          >
             <LoaderCircle
               size={32}
               className="animate-spin text-accent"
             />
 
             Connecting to the live match...
-
           </div>
-
         ) : (
 
-          <div className="grid gap-6
-            lg:grid-cols-[1.25fr_1fr]">
+          <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
 
+            {/* Main match column */}
             <div className="min-w-0 space-y-6">
 
-              <Scoreboard match={match} />
-              <PredictionPanel
-                match={match}
-                session={session}
-                live={status === 'live'}
-              />
-              <section className="rounded-3xl
-                border border-slate-800 bg-surface p-5">
+              <div id="score" tabIndex={-1} className="scroll-mt-36">
+                <Scoreboard match={match} />
+              </div>
 
-                <h2 className="mb-4 text-lg font-bold">
-                  Batting scorecard
-                </h2>
-                <AskPanel session={session} />
+              <div id="predict" tabIndex={-1} className="scroll-mt-36">
+                <PredictionPanel
+                  match={match}
+                  session={session}
+                  live={isLive}
+                />
+              </div>
+
+              {/* Batting scorecard */}
+              <section className="rounded-3xl border border-white/10 bg-surface p-4 sm:p-5">
+
+                <div className="mb-4 flex items-center gap-2">
+
+                  <Activity
+                    size={18}
+                    className="text-accent"
+                  />
+
+                  <h2 className="text-lg font-bold">
+                    Batting scorecard
+                  </h2>
+
+                </div>
+
                 <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs tabular-nums sm:text-sm">
 
-                  <table className="w-full text-left text-sm">
+                    <caption className="sr-only">
+                      Current innings batting statistics
+                    </caption>
 
                     <thead className="text-xs text-muted">
 
-                      <tr>
-                        <th className="py-3">Batter</th>
-                        <th>R</th>
-                        <th>B</th>
-                        <th>4s</th>
-                        <th>6s</th>
-                        <th>SR</th>
+                      <tr className="bg-background/60">
+                        <th scope="col" className="rounded-l-lg px-2 py-3">
+                          Batter
+                        </th>
+                        <th scope="col" className="px-1">R</th>
+                        <th scope="col" className="px-1">B</th>
+                        <th scope="col" className="px-1">4s</th>
+                        <th scope="col" className="px-1">6s</th>
+                        <th scope="col" className="rounded-r-lg px-1">SR</th>
                       </tr>
 
                     </thead>
@@ -182,80 +292,128 @@ export default function App() {
 
                       {Object.entries(
                         match.scoreboard.batters
-                      ).map(([name, player]) => (
+                      ).map(([name, player]) => {
 
-                        <tr
-                          key={name}
-                          className="border-t border-slate-800">
+                        const isStriker =
+                          name === match.scoreboard.striker &&
+                          !player.out;
 
-                          <td className="py-3 pr-3">
+                        return (
+                          <tr
+                            key={name}
+                            className={`border-b border-white/5 ${
+                              isStriker ? 'bg-accent/5' : ''
+                            }`}
+                          >
+                            <th
+                              scope="row"
+                              className="px-2 py-3 text-left font-medium"
+                            >
+                              {name}
 
-                            {name}
-
-                            {name === match.scoreboard.striker &&
-                              !player.out && (
-                                <span className="text-accent">
+                              {isStriker && (
+                                <span
+                                  aria-label="Current striker"
+                                  className="text-accent"
+                                >
                                   {' '}*
                                 </span>
                               )}
+                            </th>
 
-                          </td>
+                            <td className="px-1 font-bold">
+                              {player.runs}
+                            </td>
 
-                          <td className="font-bold">
-                            {player.runs}
-                          </td>
+                            <td className="px-1">
+                              {player.balls}
+                            </td>
 
-                          <td>{player.balls}</td>
-                          <td>{player.fours}</td>
-                          <td>{player.sixes}</td>
+                            <td className="px-1">
+                              {player.fours}
+                            </td>
 
-                          <td>
-                            {player.balls
-                              ? (
-                                  player.runs /
-                                  player.balls * 100
-                                ).toFixed(1)
-                              : '0.0'}
-                          </td>
+                            <td className="px-1">
+                              {player.sixes}
+                            </td>
 
-                        </tr>
+                            <td className="px-1 text-muted">
+                              {player.balls
+                                ? (
+                                    player.runs /
+                                    player.balls *
+                                    100
+                                  ).toFixed(1)
+                                : '0.0'}
+                            </td>
 
-                      ))}
+                          </tr>
+                        );
+                      })}
 
                     </tbody>
-
                   </table>
-
                 </div>
 
               </section>
 
+              {/* Independent AI assistant card */}
+              <div id="ask" tabIndex={-1} className="scroll-mt-36">
+                <AskPanel session={session} />
+              </div>
+
             </div>
 
+            {/* Fan interaction column */}
             <div className="min-w-0 space-y-6">
 
-              <AuthPanel
-                session={session}
-                onSession={updateSession}
-              />
+              <div id="account" tabIndex={-1} className="scroll-mt-36">
+                <AuthPanel
+                  session={session}
+                  onSession={updateSession}
+                />
+              </div>
 
-              <Commentary balls={balls} />
-              <Leaderboard
-                entries={leaderboard}
-                userId={session?.user.id}
-              />
-              <ChatPanel
-                chat={chat}
-                session={session}
-                live={status === 'live'}
-              />
+              <div id="commentary" tabIndex={-1} className="scroll-mt-36">
+                <Commentary balls={balls} />
+              </div>
+
+              <div id="leaderboard" tabIndex={-1} className="scroll-mt-36">
+                <Leaderboard
+                  entries={leaderboard}
+                  userId={session?.user.id}
+                />
+              </div>
+
+              <div id="chat" tabIndex={-1} className="scroll-mt-36">
+                <ChatPanel
+                  chat={chat}
+                  session={session}
+                  live={isLive}
+                />
+              </div>
+
             </div>
 
           </div>
-
         )}
 
       </main>
+
+      {/* Footer */}
+      <footer className="mt-8 border-t border-white/5">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-6 text-xs text-muted sm:px-8">
+
+          <span className="font-semibold">
+            Krikbuzz<span className="text-accent">Live</span>
+          </span>
+
+          <span>
+            All match events are simulated.
+          </span>
+
+        </div>
+      </footer>
 
     </div>
   );
