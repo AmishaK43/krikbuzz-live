@@ -121,3 +121,14 @@ export interface Session {
   token: string;
   user: User;
 }
+
+export interface InningsSummary {
+  id: string;
+  matchId: string;
+  cycle: number;
+  innings: number;
+  summary: string;
+  highlights: string[];
+  source: 'ai' | 'fallback';
+  createdAt: string;
+}

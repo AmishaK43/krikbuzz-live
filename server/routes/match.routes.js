@@ -343,4 +343,22 @@ router.get('/:id/recent', async (req, res) => {
     balls: balls.reverse().map(formatBall)
   });
 });
+router.get('/:id/summaries', async (req, res) => {
+  const matchId = req.params.id;
+
+  const summaries = await prisma.inningsSummary.findMany({
+    where: {
+      matchId
+    },
+    orderBy: [
+      { cycle: 'desc' },
+      { innings: 'desc' }
+    ],
+    take: 6
+  });
+
+  res.json({
+    summaries
+  });
+});
 export default router;

@@ -6,7 +6,8 @@ import type {
   Match,
   Ball,
   ChatMessage,
-  LeaderboardEntry
+  LeaderboardEntry,
+  InningsSummary
 } from '../types/match';
 
 type ConnectionStatus =
@@ -58,8 +59,7 @@ function saveScorecard(match: Match): number {
       })
     );
   } catch {
-    // Live functionality remains available
-    // if browser storage is unavailable.
+    // Preserve live functionality.
   }
 
   return savedAt;
@@ -87,6 +87,9 @@ export function useLiveMatch() {
 
   const [leaderboard, setLeaderboard] =
     useState<LeaderboardEntry[]>([]);
+
+  const [summaries, setSummaries] =
+    useState<InningsSummary[]>([]);
 
   const [status, setStatus] =
     useState<ConnectionStatus>(
@@ -148,6 +151,64 @@ export function useLiveMatch() {
           )
           .slice(-50);
       });
+    }
+
+    // Merge summaries without duplicates.
+    function mergeSummaries(
+      incoming: InningsSummary[]
+    ) {
+
+      setSummaries(previous => {
+
+        const merged =
+          new Map<string, InningsSummary>();
+
+        for (const item of [
+          ...previous,
+          ...incoming
+        ]) {
+
+          const key =
+            `${item.matchId}-${item.cycle}-${item.innings}`;
+
+          const existing = merged.get(key);
+
+          // Never replace an AI summary
+          // with an older fallback summary.
+          if (
+            existing?.source === 'ai' &&
+            item.source === 'fallback'
+          ) {
+            continue;
+          }
+
+          merged.set(key, item);
+        }
+
+        return Array.from(merged.values())
+          .sort((a, b) =>
+            b.cycle - a.cycle ||
+            b.innings - a.innings
+          )
+          .slice(0, 6);
+      });
+    }
+
+    async function refreshSummaries() {
+
+      try {
+
+        const result = await api<{
+          summaries: InningsSummary[];
+        }>('/matches/demo/summaries');
+
+        if (active) {
+          mergeSummaries(result.summaries);
+        }
+
+      } catch {
+        // Preserve existing summaries.
+      }
     }
 
     async function refreshCommunity() {
@@ -236,8 +297,6 @@ export function useLiveMatch() {
 
       try {
 
-        // Fetch a fresh snapshot on initial connection.
-        // Existing connections resume from their cursor.
         if (cursor === null) {
 
           const snapshot = await api<{
@@ -352,6 +411,11 @@ export function useLiveMatch() {
               );
             }
 
+            // Receive new innings summaries.
+            if (event.type === 'summary') {
+              void refreshSummaries();
+            }
+
             if (event.type === 'ready') {
 
               if (event.seq !== cursor) {
@@ -365,6 +429,10 @@ export function useLiveMatch() {
               setError('');
 
               void refreshCommunity();
+
+              // Recover summaries missed
+              // during disconnection.
+              void refreshSummaries();
             }
 
           } catch {
@@ -373,6 +441,7 @@ export function useLiveMatch() {
         };
 
         connection.onerror = () => {
+
           if (
             !active ||
             socket !== connection
@@ -441,6 +510,7 @@ export function useLiveMatch() {
     }
 
     function handleOnline() {
+
       if (!active) return;
 
       clearTimeout(timer);
@@ -492,6 +562,7 @@ export function useLiveMatch() {
     balls,
     chat,
     leaderboard,
+    summaries,
     status,
     error,
     savedAt

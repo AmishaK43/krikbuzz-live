@@ -231,6 +231,11 @@ export function initializeWebSocket(server) {
  };
 
   matchEvents.on('commentary', commentaryListener);
+  const summaryListener = event => {
+    broadcastMatch(event.matchId, event);
+  };
+
+  matchEvents.on('summary', summaryListener);
   matchEvents.on('chat', chatListener);
   const heartbeat = setInterval(() => {
     for (const client of clients) {
@@ -256,6 +261,7 @@ export function initializeWebSocket(server) {
     matchEvents.off('leaderboard', leaderboardListener);
     matchEvents.off('chat', chatListener);
     matchEvents.off('commentary', commentaryListener);
+    matchEvents.off('summary', summaryListener);
     for (const client of clients) {
       client.ws.terminate();
     }

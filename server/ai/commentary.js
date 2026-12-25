@@ -9,6 +9,17 @@ import {
 const BATCH_SIZE = 12;
 const BATCH_WAIT_MS = 15000;
 
+const configuredInterval = Number(
+  process.env.COMMENTARY_INTERVAL_MS || 300000
+);
+
+const COMMENTARY_INTERVAL_MS =
+  Number.isFinite(configuredInterval)
+    ? Math.max(60000, configuredInterval)
+    : 300000;
+
+let nextRequestAt = 0;
+
 const MAX_PENDING = 300;
 const MAX_CACHE = 5000;
 const MAX_ATTEMPTS = 2;
@@ -93,8 +104,8 @@ function commentaryOptions(ball) {
 }
 
 // Cache only the same factual delivery context.
-// A different player or outcome gets a different key.
 function cacheKey(ball) {
+
   return JSON.stringify([
     ball.matchId,
     ball.batter,
@@ -107,11 +118,13 @@ function cacheKey(ball) {
 }
 
 function addToCache(key, commentary) {
+
   cache.delete(key);
 
   cache.set(key, commentary);
 
   if (cache.size > MAX_CACHE) {
+
     const oldestKey =
       cache.keys().next().value;
 
@@ -121,11 +134,13 @@ function addToCache(key, commentary) {
 
 // Recover previously AI-selected commentary.
 async function loadCache() {
+
   if (cacheLoaded) return;
 
   cacheLoaded = true;
 
   try {
+
     const previous = await prisma.ball.findMany({
       where: {
         matchId: 'demo',
@@ -145,6 +160,7 @@ async function loadCache() {
     });
 
     for (const row of previous.reverse()) {
+
       const ball = row.payload;
 
       const options = commentaryOptions(ball);
@@ -164,6 +180,7 @@ async function loadCache() {
     );
 
   } catch (error) {
+
     console.warn(
       '[AI] Cache recovery failed:',
       error.message
@@ -176,6 +193,7 @@ async function saveCommentary(
   commentary,
   cached = false
 ) {
+
   const { ball, onUpdate } = job;
 
   await prisma.ball.update({
@@ -205,7 +223,9 @@ async function saveCommentary(
 }
 
 function trimQueue() {
+
   if (queue.length > MAX_PENDING) {
+
     const excess =
       queue.length - MAX_PENDING;
 
@@ -218,6 +238,7 @@ function trimQueue() {
 }
 
 function schedule(delay) {
+
   if (running || queue.length === 0) {
     return;
   }
@@ -240,9 +261,11 @@ function schedule(delay) {
   timerAt = dueAt;
 
   timer = setTimeout(() => {
+
     timer = null;
 
     processQueue().catch(error => {
+
       console.error(
         '[AI] Worker failure:',
         error.message
@@ -253,6 +276,7 @@ function schedule(delay) {
 }
 
 function scheduleNext() {
+
   if (running || !queue.length) {
     return;
   }
@@ -263,19 +287,27 @@ function scheduleNext() {
       cache.has(job.key)
     )
   ) {
+
     schedule(0);
     return;
   }
 
-  if (Date.now() < cooldownUntil) {
+  const availableAt = Math.max(
+    cooldownUntil,
+    nextRequestAt
+  );
+
+  if (Date.now() < availableAt) {
+
     schedule(
-      cooldownUntil - Date.now()
+      availableAt - Date.now()
     );
 
     return;
   }
 
   if (queue.length >= BATCH_SIZE) {
+
     schedule(0);
     return;
   }
@@ -298,6 +330,7 @@ async function safelySave(
 ) {
 
   try {
+
     await saveCommentary(
       job,
       commentary,
@@ -305,6 +338,7 @@ async function safelySave(
     );
 
   } catch (error) {
+
     console.warn(
       `[AI] Unable to save commentary for ball ${
         job.ball.seq
@@ -321,6 +355,7 @@ async function generateBatch(batch) {
   const groups = new Map();
 
   for (const job of batch) {
+
     if (!groups.has(job.key)) {
       groups.set(job.key, []);
     }
@@ -351,6 +386,7 @@ async function generateBatch(batch) {
       options: descriptions,
 
       deliveries: unique.map(group => {
+
         const ball = group[0].ball;
 
         return {
@@ -366,8 +402,8 @@ async function generateBatch(batch) {
 
     {
       timeoutMs: 20000,
-      retries: 0,
-      maxCompletionTokens: 1024
+      retries: 1,
+      purpose: 'commentary'
     }
   );
 
@@ -380,6 +416,7 @@ async function generateBatch(batch) {
     !/^[ABC]+$/.test(selections) ||
     selections.length !== unique.length
   ) {
+
     throw new Error(
       'Invalid AI batch commentary response'
     );
@@ -417,6 +454,7 @@ async function generateBatch(batch) {
     );
 
     for (let i = 0; i < group.length; i++) {
+
       await safelySave(
         group[i],
         commentary,
@@ -432,11 +470,13 @@ async function generateBatch(batch) {
 }
 
 async function processQueue() {
+
   if (running) return;
 
   running = true;
 
   try {
+
     await loadCache();
 
     // Process cache hits without consuming API quota.
@@ -452,6 +492,7 @@ async function processQueue() {
       const job = queue[index];
 
       if (cache.has(job.key)) {
+
         cachedJobs.push(job);
 
         queue.splice(index, 1);
@@ -461,6 +502,7 @@ async function processQueue() {
     cachedJobs.reverse();
 
     for (const job of cachedJobs) {
+
       await safelySave(
         job,
         cache.get(job.key),
@@ -469,24 +511,34 @@ async function processQueue() {
     }
 
     if (cachedJobs.length) {
+
       console.log(
         `[AI] Reused ${cachedJobs.length} cached commentaries`
       );
     }
 
-    // Retain pending work during rate-limit cooldown.
-    if (Date.now() < cooldownUntil) {
+    // Respect provider cooldown and request interval.
+    if (
+      Date.now() <
+      Math.max(cooldownUntil, nextRequestAt)
+    ) {
+
       return;
     }
 
     if (!queue.length) return;
 
+    // Prioritize the most recent deliveries.
     const batch = queue.splice(
-      0,
+      Math.max(0, queue.length - BATCH_SIZE),
       BATCH_SIZE
     );
 
     try {
+
+      nextRequestAt =
+        Date.now() + COMMENTARY_INTERVAL_MS;
+
       await generateBatch(batch);
 
     } catch (error) {
@@ -502,7 +554,11 @@ async function processQueue() {
           Date.now() + delay;
 
         // Preserve queued deliveries for recovery.
-        queue.unshift(...batch);
+        queue.unshift(
+          ...batch.filter(
+            job => ++job.attempts < MAX_ATTEMPTS
+          )
+        );
 
         trimQueue();
 
@@ -524,9 +580,11 @@ async function processQueue() {
         const retryableJobs = [];
 
         for (const job of batch) {
+
           job.attempts++;
 
           if (job.attempts < MAX_ATTEMPTS) {
+
             retryableJobs.push(job);
           }
         }
@@ -546,6 +604,7 @@ async function processQueue() {
     }
 
   } finally {
+
     running = false;
 
     scheduleNext();

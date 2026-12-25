@@ -25,7 +25,7 @@ import Commentary from './components/Commentary';
 import PredictionPanel from './components/PredictionPanel';
 import ChatPanel from './components/ChatPanel';
 import AskPanel from './components/AskPanel';
-
+import InningsInsights from './components/InningsInsights';
 const navigation = [
   { label: 'Live Score', id: 'score', icon: Activity },
   { label: 'Commentary', id: 'commentary', icon: List },
@@ -33,6 +33,7 @@ const navigation = [
   { label: 'Leaderboard', id: 'leaderboard', icon: Trophy },
   { label: 'Fan Chat', id: 'chat', icon: MessageCircle },
   { label: 'Ask AI', id: 'ask', icon: Sparkles },
+  { label: 'Insights', id: 'insights', icon: Sparkles },
   { label: 'Account', id: 'account', icon: UserRound }
 ];
 
@@ -68,6 +69,7 @@ export default function App() {
     balls,
     leaderboard,
     chat,
+    summaries,
     status,
     error,
     savedAt
@@ -378,7 +380,8 @@ export default function App() {
                 </div>
 
               </section>
-
+              {/* Automatic innings insights */}
+              <InningsInsights summaries={summaries} />
               {/* Independent AI assistant card */}
               <div id="ask" tabIndex={-1} className="scroll-mt-36">
                 {isOffline ? (

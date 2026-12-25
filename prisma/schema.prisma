@@ -28,6 +28,7 @@ model Match {
   balls       Ball[]
   predictions Prediction[]
   chats       Chat[]
+  summaries   InningsSummary[]
 }
 
 model Ball {
@@ -91,4 +92,20 @@ model PushSubscription {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+}
+
+model InningsSummary {
+  id         String   @id @default(uuid())
+  matchId    String
+  cycle      Int
+  innings    Int
+  summary    String
+  highlights Json
+  source     String   @default("fallback")
+  createdAt  DateTime @default(now())
+
+  match Match @relation(fields: [matchId], references: [id])
+
+  @@unique([matchId, cycle, innings])
+  @@index([matchId, createdAt])
 }

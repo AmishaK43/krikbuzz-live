@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import prisma from '../config/db.js';
 import { queueCommentary } from '../ai/commentary.js';
+import { generateInningsSummary } from '../ai/summary.js';
 import {
   queueWicketNotification
 } from './push.service.js';
@@ -179,6 +180,28 @@ async function persistBall(matchId, outcome) {
         });
       })
       .catch(console.error);
+  }
+  if (event.inningsEnded) {
+    generateInningsSummary(
+      matchId,
+      event.cycle,
+      event.innings
+    )
+      .then(summary => {
+        if (!summary) return;
+
+        matchEvents.emit('summary', {
+          type: 'summary',
+          matchId,
+          summary
+        });
+      })
+      .catch(error => {
+        console.error(
+          '[SUMMARY] Generation failed:',
+          error.message
+        );
+      });
   }
   return event;
 }
