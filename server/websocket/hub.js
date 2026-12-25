@@ -83,7 +83,8 @@ export function broadcastMatch(matchId, event) {
 export function initializeWebSocket(server) {
   const wss = new WebSocketServer({
     noServer: true,
-    maxPayload: 4096
+    maxPayload: 4096,
+    perMessageDeflate: false
   });
 
   server.on('upgrade', (req, socket, head) => {
@@ -114,6 +115,9 @@ export function initializeWebSocket(server) {
         socket.destroy();
         return;
       }
+
+      socket.setNoDelay(true);
+      socket.setKeepAlive(true, 30000);
 
       wss.handleUpgrade(req, socket, head, ws => {
         wss.emit('connection', ws, matchId, since);
