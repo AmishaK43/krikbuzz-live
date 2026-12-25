@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import prisma from './config/db.js';
 import authRoutes from './routes/auth.routes.js';
 import matchRoutes from './routes/match.routes.js';
-
+import pushRoutes from './routes/push.routes.js';
 const app = express();
 
 const distPath = fileURLToPath(
@@ -64,7 +64,7 @@ app.get('/api/health', async (req, res) => {
 // API routes
 app.use('/api/matches', matchRoutes);
 app.use('/api/auth', authRoutes);
-
+app.use('/api/push', pushRoutes);
 // Unknown API routes must return JSON, not HTML.
 app.use('/api', (req, res) => {
   res.status(404).json({

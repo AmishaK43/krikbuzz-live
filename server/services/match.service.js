@@ -2,6 +2,9 @@ import { EventEmitter } from 'node:events';
 import prisma from '../config/db.js';
 import { queueCommentary } from '../ai/commentary.js';
 import {
+  queueWicketNotification
+} from './push.service.js';
+import {
   initialState,
   applyBall,
   getScoreboard,
@@ -162,6 +165,9 @@ async function persistBall(matchId, outcome) {
   queueCommentary(event, update => {
     matchEvents.emit('commentary', update);
   });
+  if (event.wicket) {
+    queueWicketNotification(event);
+  }
   if (event.completedOver) {
     getLeaderboard(matchId)
       .then(leaderboard => {

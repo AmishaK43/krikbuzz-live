@@ -1,3 +1,4 @@
+import PushToggle from './components/PushToggle';
 import {
   Activity,
   Wifi,
@@ -402,6 +403,11 @@ export default function App() {
                 <AuthPanel
                   session={session}
                   onSession={updateSession}
+                />
+                <PushToggle
+                  key={session?.user.id ?? 'guest'}
+                  session={session}
+                  live={isLive}
                 />
               </div>
 

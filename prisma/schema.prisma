@@ -15,8 +15,9 @@ model User {
   role         String   @default("fan")
   createdAt    DateTime @default(now())
 
-  predictions Prediction[]
-  chats       Chat[]
+  predictions       Prediction[]
+  chats             Chat[]
+  pushSubscriptions PushSubscription[]
 }
 
 model Match {
@@ -30,15 +31,15 @@ model Match {
 }
 
 model Ball {
-  matchId    String
-  seq        Int
-  cycle      Int
-  innings    Int
-  over       Int
-  payload    Json
-  commentary String
-  commentarySource String @default("fallback")
-  createdAt  DateTime @default(now())
+  matchId          String
+  seq              Int
+  cycle            Int
+  innings          Int
+  over             Int
+  payload          Json
+  commentary       String
+  commentarySource String   @default("fallback")
+  createdAt        DateTime @default(now())
 
   match Match @relation(fields: [matchId], references: [id])
 
@@ -77,4 +78,17 @@ model Chat {
 
   @@index([matchId, createdAt])
   @@index([userId, createdAt])
+}
+
+model PushSubscription {
+  id        String   @id @default(uuid())
+  userId    String
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
