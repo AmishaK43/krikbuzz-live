@@ -1,6 +1,8 @@
 import { WebSocketServer, WebSocket } from 'ws';
 import prisma from '../config/db.js';
-
+import {
+  publishMatchEvent
+} from '../services/eventBus.service.js';
 import {
   matchEvents,
   formatBall
@@ -216,31 +218,25 @@ export function initializeWebSocket(server) {
     }
   });
 
-  const ballListener = event => {
+    function distributeEvent(event) {
+    // Deliver immediately to local fans.
     broadcastMatch(event.matchId, event);
-  };
+
+    // Forward to other backend instances.
+    void publishMatchEvent(event);
+  }
+
+  const ballListener = distributeEvent;
+  const leaderboardListener = distributeEvent;
+  const chatListener = distributeEvent;
+  const commentaryListener = distributeEvent;
+  const summaryListener = distributeEvent;
 
   matchEvents.on('ball', ballListener);
-  const leaderboardListener = event => {
-  broadcastMatch(event.matchId, event);
-  };
-
   matchEvents.on('leaderboard', leaderboardListener);
-  // Remove disconnected or unresponsive clients.
-  const chatListener = event => {
-    broadcastMatch(event.matchId, event);
-  };
-  const commentaryListener = event => {
-    broadcastMatch(event.matchId, event);
- };
-
-  matchEvents.on('commentary', commentaryListener);
-  const summaryListener = event => {
-    broadcastMatch(event.matchId, event);
-  };
-
-  matchEvents.on('summary', summaryListener);
   matchEvents.on('chat', chatListener);
+  matchEvents.on('commentary', commentaryListener);
+  matchEvents.on('summary', summaryListener);
   const heartbeat = setInterval(() => {
     for (const client of clients) {
       if (!client.alive) {

@@ -15,7 +15,8 @@ import {
 } from './services/simulator.service.js';
 
 import {
-  initializeWebSocket
+  initializeWebSocket,
+  broadcastMatch
 } from './websocket/hub.js';
 
 import {
@@ -23,6 +24,10 @@ import {
   disconnectRedis
 } from './config/redis.js';
 
+import {
+  initializeEventBus,
+  stopEventBus
+} from './services/eventBus.service.js';
 const PORT = Number(process.env.PORT || 4000);
 
 const server = createServer(app);
@@ -40,7 +45,9 @@ async function startServer() {
     );
 
     await connectRedis();
-
+    await initializeEventBus(event => {
+      broadcastMatch(event.matchId, event);
+    });
     console.log(
       'Redis connected successfully'
     );
@@ -69,11 +76,17 @@ async function startServer() {
   } catch (error) {
     console.error('Server startup failed:', error);
 
-    await Promise.allSettled([
-      prisma.$disconnect(),
-      disconnectRedis()
-    ]);
+    await stopEventBus().catch(error => {
+  console.error(
+    'Event bus shutdown failed:',
+    error.message
+  );
+});
 
+await Promise.allSettled([
+  prisma.$disconnect(),
+  disconnectRedis()
+]);
     process.exit(1);
   }
 }
@@ -109,10 +122,17 @@ async function shutdown() {
       });
     });
 
-    await Promise.allSettled([
-      prisma.$disconnect(),
-      disconnectRedis()
-    ]);
+    await stopEventBus().catch(error => {
+  console.error(
+    'Event bus shutdown failed:',
+    error.message
+  );
+});
+
+await Promise.allSettled([
+  prisma.$disconnect(),
+  disconnectRedis()
+]);
 
     clearTimeout(forceExit);
 
