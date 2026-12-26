@@ -595,6 +595,21 @@ match information, with deterministic fallbacks where supported.
 
 ---
 
+## Demo Account
+
+Want to explore the interactive features without creating
+a new account? You can use the following demo credentials.
+
+- Email: `judge.demo@example.com`
+- Password: `KrikbuzzDemo@2026`
+- Role: Fan
+
+The demo account provides access to predictions, fan chat
+and other standard fan features.
+
+You can also create your own account to explore the
+application independently.
+
 ## ☁️ Deployment
 
 Krikbuzz Live is deployed on Railway with PostgreSQL and Redis.
