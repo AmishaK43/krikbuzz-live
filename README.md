@@ -663,6 +663,28 @@ There is still room for improvement:
 
 ---
 
+## AI Usage Log
+
+During the development of Krikbuzz Live, I used ChatGPT
+as a development assistant to support implementation,
+technical problem-solving, debugging and testing.
+
+| Tool | Usage |
+|---|---|
+| ChatGPT | Architecture guidance, code generation and refinement, debugging, testing and documentation |
+| Google Gemini | Match Q&A, commentary, chat moderation and innings summaries |
+| Groq | AI commentary and alternative provider support |
+
+AI-assisted code was integrated and tested in my local
+development environment. I verified functionality through
+unit tests, API testing, WebSocket load testing and manual
+testing of the deployed application.
+
+The application uses asynchronous AI processing, caching,
+provider failover and data-grounded responses to improve
+reliability and reduce unnecessary API requests.
+
+
 ## 👩‍💻 Meet the Developer
 
 **Amisha Kumari**
