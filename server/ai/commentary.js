@@ -1,5 +1,5 @@
 import prisma from '../config/db.js';
-
+import { decodeBallPayload } from '../utils/ballPayload.js';
 import {
   askLLM,
   isAIConfigured
@@ -161,7 +161,7 @@ async function loadCache() {
 
     for (const row of previous.reverse()) {
 
-      const ball = row.payload;
+      const ball = decodeBallPayload(row.payload);
 
       const options = commentaryOptions(ball);
 

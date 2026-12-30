@@ -15,7 +15,10 @@ import {
   settlePredictions,
   getLeaderboard
 } from './prediction.service.js';
-
+import {
+  encodeBallPayload,
+  decodeBallPayload
+} from '../utils/ballPayload.js';
 import { TEAMS, MAX_OVERS } from '../engine/teams.js';
 
 export const matchEvents = new EventEmitter();
@@ -54,7 +57,7 @@ export function formatMatch(match) {
 
 export function formatBall(ball) {
   return {
-    ...ball.payload,
+    ...decodeBallPayload(ball.payload),
     commentary: ball.commentary,
     commentarySource: ball.commentarySource,
     timestamp: ball.createdAt.toISOString()
@@ -118,7 +121,7 @@ async function persistBall(matchId, outcome) {
         cycle: event.cycle,
         innings: event.innings,
         over: event.over,
-        payload: event,
+        payload: encodeBallPayload(event),
         commentary
       }
     });

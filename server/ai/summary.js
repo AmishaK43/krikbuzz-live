@@ -1,5 +1,5 @@
 import prisma from '../config/db.js';
-
+import { decodeBallPayload } from '../utils/ballPayload.js';
 import {
   askLLM,
   isAIConfigured
@@ -37,11 +37,15 @@ export async function generateInningsSummary(
 
   if (!balls.length) return null;
 
-  const lastBall = balls[balls.length - 1].payload;
+  const lastBall = decodeBallPayload(
+    balls[balls.length - 1].payload
+  );
 
   if (!lastBall.inningsEnded) return null;
 
-  const events = balls.map(ball => ball.payload);
+  const events = balls.map(ball =>
+    decodeBallPayload(ball.payload)
+  );
 
   const team = TEAMS[innings - 1].name;
 
